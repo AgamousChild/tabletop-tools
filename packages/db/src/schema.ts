@@ -378,6 +378,12 @@ export const tournaments = sqliteTable(
       .references(() => authUsers.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     eventDate: integer('event_date').notNull(),
+    /**
+     * Last day of the event. Null means it ends the day it starts.
+     * Exists so exportToMeta can hand classifyMetaEvent a real duration —
+     * without it, a league run in-platform could never be excluded.
+     */
+    endDate: integer('end_date'),
     location: text('location'),
     format: text('format').notNull(),
     totalRounds: integer('total_rounds').notNull(),
@@ -859,7 +865,21 @@ export const metaEvents = sqliteTable(
   {
     id: text('id').primaryKey(),
     name: text('name').notNull(),
+    /**
+     * The event's headline date — what every frame, rollup and cube row is
+     * keyed on. Despite scrape.ts naming it endDate, the stored value tracks
+     * dates.START at local midnight on every row checked. Do not treat it as
+     * an interval bound; use startDate/endDate for that.
+     */
     date: integer('date').notNull(),
+    /** dates.start. Nullable — pre-2026-08 rows and unfetchable events have none. */
+    startDate: integer('start_date'),
+    /**
+     * dates.end. Written from the same payload as startDate, so
+     * (endDate - startDate) is a consistent duration — the field that
+     * separates leagues from tournaments.
+     */
+    endDate: integer('end_date'),
     location: text('location'),
     gpsCoords: text('gps_coords'),
     regionId: integer('region_id').references(() => dimRegion.id),
@@ -869,6 +889,31 @@ export const metaEvents = sqliteTable(
     source: text('source').notNull(),
     sourceId: text('source_id'),
     importedAt: integer('imported_at').notNull(),
+    /**
+     * Derived by classifyMetaEvent() at ingest and backfill — leagues and
+     * long-running online non-tournaments. Stored rather than computed per
+     * query so it is indexable and so one function owns the rule.
+     */
+    isExcluded: integer('is_excluded', { mode: 'boolean' }).notNull().default(false),
+    /** Why isExcluded is set, for auditing. Null when included. */
+    exclusionReason: text('exclusion_reason'),
+    // --- Source scalars. Cheap to store, expensive to re-fetch: the API is
+    // rate-limited and re-reading these cost a 403-call backfill once already.
+    isOnline: integer('is_online', { mode: 'boolean' }),
+    isTeamEvent: integer('is_team_event', { mode: 'boolean' }),
+    gwoEvent: integer('gwo_event', { mode: 'boolean' }),
+    pairingStyle: text('pairing_style'),
+    currentRound: integer('current_round'),
+    statusStarted: integer('status_started', { mode: 'boolean' }),
+    statusEnded: integer('status_ended', { mode: 'boolean' }),
+    playersCheckedIn: integer('players_checked_in'),
+    playersActive: integer('players_active'),
+    playersDropped: integer('players_dropped'),
+    externalUrl: text('external_url'),
+    scorecardId: text('scorecard_id'),
+    ownerName: text('owner_name'),
+    sourceCreatedAt: integer('source_created_at'),
+    sourceUpdatedAt: integer('source_updated_at'),
     winFactionId: text('win_faction_id').references(() => dimFaction.id),
     winSubfactionId: text('win_subfaction_id').references(() => dimSubfaction.id),
     winDetachmentId: text('win_detachment_id').references(() => dimDetachment.id),
@@ -876,6 +921,9 @@ export const metaEvents = sqliteTable(
   (table) => [
     index('idx_meta_events_date').on(table.date),
     index('idx_meta_events_format').on(table.format),
+    // Every meta query gains an `is_excluded = 0` clause; pair it with date
+    // so the common "included events in this window" scan stays covered.
+    index('idx_meta_events_excluded_date').on(table.isExcluded, table.date),
     index('idx_meta_events_region').on(table.regionId),
     uniqueIndex('uq_meta_events_source').on(table.source, table.sourceId),
   ],
