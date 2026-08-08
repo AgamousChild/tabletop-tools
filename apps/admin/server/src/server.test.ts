@@ -60,7 +60,7 @@ beforeAll(async () => {
     );
     CREATE TABLE IF NOT EXISTS tournaments (
       id TEXT PRIMARY KEY, to_user_id TEXT NOT NULL, name TEXT NOT NULL,
-      event_date INTEGER NOT NULL, location TEXT, format TEXT NOT NULL,
+      event_date INTEGER NOT NULL, end_date INTEGER, location TEXT, format TEXT NOT NULL,
       total_rounds INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'DRAFT', created_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS tournament_players (

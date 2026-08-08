@@ -268,7 +268,7 @@ beforeAll(async () => {
     id TEXT PRIMARY KEY,
     to_user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
-    event_date INTEGER NOT NULL,
+    event_date INTEGER NOT NULL, end_date INTEGER,
     location TEXT,
     format TEXT NOT NULL,
     total_rounds INTEGER NOT NULL,
