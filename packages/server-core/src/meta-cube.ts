@@ -28,6 +28,8 @@ export interface EventRow {
   id: string
   date: number
   name: string
+  /** 1 when classifyMetaEvent() ruled the event out of the meta. */
+  is_excluded?: number
 }
 
 interface DimRow {
@@ -248,10 +250,20 @@ export async function buildCubeForEvents(
   if (eventIds.length === 0) return
 
   const rows = (await db.all(
-    sql`SELECT id, date, name FROM meta_events WHERE id IN ${eventIds}`,
+    sql`SELECT id, date, name, is_excluded FROM meta_events WHERE id IN ${eventIds}`,
   )) as unknown as EventRow[]
 
   if (rows.length === 0) return
+
+  // An excluded event must not leave a single fact row behind either.
+  //
+  // fact_game_results is a DERIVED table with its own integrity checks
+  // (verifyCube's grain and duplicate checks) and an unfiltered count in
+  // admin.stats. Leaving rows there for events excluded everywhere else makes
+  // "row exists" stop meaning "counts toward the meta": the admin cube total
+  // inflates, and a real drift becomes indistinguishable from this. The raw
+  // record lives in meta_pairings / meta_event_players, which keep everything.
+  const excludedIds = new Set(rows.filter((r) => r.is_excluded).map((r) => r.id))
 
   // Load reference data (dataslates / packs / editions apply platform-wide,
   // not per event — safe to load unfiltered).
@@ -259,7 +271,26 @@ export async function buildCubeForEvents(
   const packs = (await db.all(sql`SELECT * FROM dim_tournament_pack`)) as unknown as DimRow[]
   const editions = (await db.all(sql`SELECT * FROM dim_edition`)) as unknown as EditionRow[]
 
-  const frames = generateFrames(rows, dataslates, packs, editions)
+  // Frames come from the INCLUDED events only. A league must not mint a frame.
+  //
+  // This is the larger half of the league problem, and it is not about game
+  // counts. generateFrames() derives Event / Weekend / Month / Quarter frames
+  // from each event's date, and a league's date sits at the far end of a
+  // months-long run — so leagues minted `quarter:2026:4`, `month:2026-12`,
+  // `weekend:2027-01-02` and 46 Event frames of their own. Those frames became
+  // selectable in the picker, and "most recent populated frame" once made
+  // quarter:2026:4 the DEFAULT, putting a 36-game headline on every faction
+  // page in place of Q3's 21,807 (see resolveDefaultFrame in
+  // apps/new-meta/server/src/lib/frameFilters.ts, which had to patch around it).
+  //
+  // Filtering the games out of the rollups does not fix this: an empty frame is
+  // still a frame. It has to not exist.
+  //
+  // Frames a league SHARES with real events are unaffected — those events
+  // generate them. Reclassifying an existing event as excluded still needs its
+  // old frames recomputed; that is what scripts/rebuild-cube-for-excluded does.
+  const includedRows = rows.filter((r) => !r.is_excluded)
+  const frames = generateFrames(includedRows, dataslates, packs, editions)
 
   // Frames are shared across events, so an existing row is expected — but its
   // dimension columns are DERIVED from dim_edition / dim_dataslate /
@@ -331,7 +362,11 @@ export async function buildCubeForEvents(
 
     const factWrites: SQL[] = [sql`DELETE FROM fact_game_results WHERE event_id = ${eventId}`]
 
-    for (const row of pairingRows as Array<Record<string, unknown>>) {
+    // The DELETE above still runs for an excluded event — that is what clears
+    // rows written before it was classified — but nothing is written back.
+    const factRows = excludedIds.has(eventId) ? [] : (pairingRows as Array<Record<string, unknown>>)
+
+    for (const row of factRows) {
       const result = row.result as string
       const p1Result = result === 'p1' ? 1.0 : result === 'draw' ? 0.5 : 0.0
       const p2Result = result === 'p2' ? 1.0 : result === 'draw' ? 0.5 : 0.0
@@ -418,13 +453,18 @@ export async function buildCubeForEvents(
  * first and letting the join follow takes the same query to 25s.
  */
 function frameEventIds(frame: Frame): SQL {
+  // is_excluded keeps leagues out of every rollup from one place. Their raw
+  // rows stay in meta_events / meta_event_players / meta_pairings — this app's
+  // whole point is that the underlying data is inspectable — they just do not
+  // aggregate into the meta. An Event frame for an excluded event therefore
+  // produces no rollup rows, which is what drops it out of the frame picker.
   if (frame.typeId === 1) {
-    return sql`(SELECT id FROM meta_events WHERE id = ${frame.id.replace('event:', '')})`
+    return sql`(SELECT id FROM meta_events WHERE is_excluded = 0 AND id = ${frame.id.replace('event:', '')})`
   }
   if (frame.endDate !== null) {
-    return sql`(SELECT id FROM meta_events WHERE date >= ${frame.date} AND date <= ${frame.endDate})`
+    return sql`(SELECT id FROM meta_events WHERE is_excluded = 0 AND date >= ${frame.date} AND date <= ${frame.endDate})`
   }
-  return sql`(SELECT id FROM meta_events WHERE date >= ${frame.date} AND date < ${frame.date + 86400000})`
+  return sql`(SELECT id FROM meta_events WHERE is_excluded = 0 AND date >= ${frame.date} AND date < ${frame.date + 86400000})`
 }
 
 /**

@@ -3,12 +3,20 @@
  * the scraper's existingSourceIds filter no longer skips them, then a
  * re-run of scrape-jun-jul.ts picks them up cleanly.
  *
- *   npx tsx scripts/delete-failed-bcp-events.ts
+ * Lives here rather than in the repo-root scripts/ because it imports workspace
+ * packages, which do not resolve from the root.
+ *
+ * Run from apps/bcp-scraper/server/:
+ *   set -a && source ../../../.env && set +a
+ *   NODE_OPTIONS=--dns-result-order=ipv4first \
+ *     node --import tsx/esm scripts/delete-failed-bcp-events.ts
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { createClient } from '@libsql/client'
+import { createDbFromClient } from '@tabletop-tools/db'
+import { deleteMetaEvent } from '@tabletop-tools/server-core'
 
 function loadEnv(): void {
   const p = join(process.cwd(), '.env')
@@ -35,30 +43,24 @@ async function main(): Promise<void> {
   }
   const client = createClient({ url, authToken })
 
+  // Delegates to the shared deleteMetaEvent(). The hand-rolled version here
+  // deleted meta_event_players / meta_pairings / meta_events and stopped —
+  // leaving the event's meta_for frame, its meta_top and meta_matchup rollups,
+  // and its fact_game_results rows behind. That is where prod's 170 orphan
+  // frames and 2,093 stale rollup rows came from.
+  const db = createDbFromClient(client)
+
   for (const sourceId of FAILED) {
     const before = await client.execute({
       sql: 'SELECT id, name FROM meta_events WHERE source = ? AND source_id = ?',
       args: ['bcp', sourceId],
     })
-    console.log(`before ${sourceId}: ${JSON.stringify(before.rows[0] ?? '(not present)')}`)
+    const row = before.rows[0]
+    console.log(`before ${sourceId}: ${JSON.stringify(row ?? '(not present)')}`)
+    if (!row) continue
 
-    const players = await client.execute({
-      sql: 'DELETE FROM meta_event_players WHERE event_id IN (SELECT id FROM meta_events WHERE source = ? AND source_id = ?)',
-      args: ['bcp', sourceId],
-    })
-    console.log(`  deleted ${players.rowsAffected} meta_event_players rows`)
-
-    const pairings = await client.execute({
-      sql: 'DELETE FROM meta_pairings WHERE event_id IN (SELECT id FROM meta_events WHERE source = ? AND source_id = ?)',
-      args: ['bcp', sourceId],
-    })
-    console.log(`  deleted ${pairings.rowsAffected} meta_pairings rows`)
-
-    const events = await client.execute({
-      sql: 'DELETE FROM meta_events WHERE source = ? AND source_id = ?',
-      args: ['bcp', sourceId],
-    })
-    console.log(`  deleted ${events.rowsAffected} meta_events rows`)
+    const { deleted } = await deleteMetaEvent(db, String(row.id))
+    console.log(`  ${deleted ? 'deleted' : 'not found'} — event, players, pairings, facts, frame`)
   }
 
   console.log('\nAliases now in dim_faction_alias for chapter names:')
