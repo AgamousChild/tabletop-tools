@@ -60,6 +60,23 @@ describe('BcpApiClient', () => {
         rounds: 6,
         playerCount: 128,
         isTeamEvent: false,
+        // A payload missing these maps them to null, never to a default that
+        // could be mistaken for a real value — an event of unknown duration
+        // or unknown online-ness must stay in the meta.
+        isOnline: null,
+        gwoEvent: null,
+        pairingStyle: null,
+        currentRound: null,
+        statusStarted: true,
+        statusEnded: true,
+        playersCheckedIn: null,
+        playersActive: null,
+        playersDropped: null,
+        externalUrl: null,
+        scorecardId: null,
+        ownerName: null,
+        sourceCreatedAt: null,
+        sourceUpdatedAt: null,
       })
 
       const [url, opts] = mockFetch.mock.calls[0]!
@@ -80,9 +97,18 @@ describe('BcpApiClient', () => {
         name: 'Local RTT',
         dates: { start: '2026-03-01', end: '2026-03-01' },
         location: { city: 'Portland', state: 'OR', country: 'US' },
-        status: { numberOfRounds: 3, started: true, ended: true },
-        playerCounts: { total: 24 },
-        format: { teamEvent: false },
+        status: { numberOfRounds: 3, started: true, ended: true, currentRound: 3 },
+        playerCounts: { total: 24, checkedIn: 22, active: 20, dropped: 2 },
+        format: { teamEvent: false, pairingStyle: 'swiss' },
+        // Every one of these is sent by BCP on a real event and every one of
+        // them used to be dropped on the floor by this mapper.
+        isOnlineEvent: true,
+        gwoEvent: false,
+        externalUrl: 'https://example.test/rtt',
+        scorecardId: 'sc-9',
+        owner: { id: 'u1', firstName: 'Robbie', lastName: 'Davies' },
+        created_at: '2026-02-01T10:00:00.000Z',
+        updated_at: '2026-03-02T11:30:00.000Z',
       }
       const mockFetch = mockFetchOk(rawEvent)
       const client = new BcpApiClient('my-token', mockFetch)
@@ -102,6 +128,20 @@ describe('BcpApiClient', () => {
         rounds: 3,
         playerCount: 24,
         isTeamEvent: false,
+        isOnline: true,
+        gwoEvent: false,
+        pairingStyle: 'swiss',
+        currentRound: 3,
+        statusStarted: true,
+        statusEnded: true,
+        playersCheckedIn: 22,
+        playersActive: 20,
+        playersDropped: 2,
+        externalUrl: 'https://example.test/rtt',
+        scorecardId: 'sc-9',
+        ownerName: 'Robbie Davies',
+        sourceCreatedAt: Date.parse('2026-02-01T10:00:00.000Z'),
+        sourceUpdatedAt: Date.parse('2026-03-02T11:30:00.000Z'),
       })
 
       const [url] = mockFetch.mock.calls[0]!

@@ -129,7 +129,11 @@ export async function runScrape(
         event = await api.getEvent(searchEvent.id)
 
         allPairings = []
-        for (let round = 1; round <= event.rounds; round++) {
+        // rounds is null when BCP omits status.numberOfRounds — 6 of 403
+        // events carry no status/playerCounts block at all. No round count
+        // means no pairings to walk, not a crash.
+        const roundCount = event.rounds ?? 0
+        for (let round = 1; round <= roundCount; round++) {
           const roundPairings = await api.getPairings(event.id, round)
           allPairings.push(...roundPairings)
         }
@@ -251,12 +255,33 @@ export async function runScrape(
           sourceId: event.id,
           name: event.name,
           date: new Date(event.endDate).getTime(),
+          // Duration is what separates leagues from tournaments, and it only
+          // exists if both ends are stored. Dropping this was the whole bug.
+          startDate: new Date(event.startDate).getTime(),
+          endDate: new Date(event.endDate).getTime(),
           location: buildLocation(event),
           format: 'GT',
           rounds: event.rounds,
           // BCP's own registered-player count, independent of how many
           // players were actually recovered from pairing data (players.length).
           playerCount: event.playerCount,
+          source_fields: {
+            isOnline: event.isOnline,
+            isTeamEvent: event.isTeamEvent,
+            gwoEvent: event.gwoEvent,
+            pairingStyle: event.pairingStyle,
+            currentRound: event.currentRound,
+            statusStarted: event.statusStarted,
+            statusEnded: event.statusEnded,
+            playersCheckedIn: event.playersCheckedIn,
+            playersActive: event.playersActive,
+            playersDropped: event.playersDropped,
+            externalUrl: event.externalUrl,
+            scorecardId: event.scorecardId,
+            ownerName: event.ownerName,
+            sourceCreatedAt: event.sourceCreatedAt,
+            sourceUpdatedAt: event.sourceUpdatedAt,
+          },
           players,
           pairings,
         })

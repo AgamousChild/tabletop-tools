@@ -37,6 +37,7 @@ import type { BatchItem } from 'drizzle-orm/batch'
 import { updateGlicko2 } from './glicko2'
 import { generateId } from './id'
 import { buildCubeForEvents } from './meta-cube'
+import { classifyMetaEvent } from './meta-event-classify'
 
 /**
  * Statements per round trip. Bounded so a 200-player event does not build one
@@ -134,9 +135,38 @@ export interface UpsertMetaEventInput {
    * correct behavior for callers (CSV import, native tournament export)
    * whose players array is already the authoritative full roster.
    */
-  playerCount?: number
+  playerCount?: number | null
+  /**
+   * dates.start, epoch ms. Supplying it is what lets classifyMetaEvent()
+   * compute a duration and mark leagues excluded; omit it and the event is
+   * kept, which is the correct default for sources that have no start.
+   */
+  startDate?: number | null
+  /** dates.end, epoch ms. Pairs with startDate to give a usable duration. */
+  endDate?: number | null
   players: MetaIngestPlayer[]
   pairings: MetaIngestPairing[]
+  /** Source scalars, stored verbatim. All optional — non-BCP callers have none. */
+  source_fields?: MetaEventSourceFields
+}
+
+/** Cheap scalars off the source payload. Kept because re-fetching them is not cheap. */
+export interface MetaEventSourceFields {
+  isOnline?: boolean | null
+  isTeamEvent?: boolean | null
+  gwoEvent?: boolean | null
+  pairingStyle?: string | null
+  currentRound?: number | null
+  statusStarted?: boolean | null
+  statusEnded?: boolean | null
+  playersCheckedIn?: number | null
+  playersActive?: number | null
+  playersDropped?: number | null
+  externalUrl?: string | null
+  scorecardId?: string | null
+  ownerName?: string | null
+  sourceCreatedAt?: number | null
+  sourceUpdatedAt?: number | null
 }
 
 export interface UpsertMetaEventResult {
@@ -184,10 +214,23 @@ export async function upsertMetaEvent(
   const eventId = generateId()
   const now = Date.now()
 
+  // Classify at write time so meta_events.is_excluded is always the product of
+  // the current rule, never a stale hand-set flag.
+  // endDate, not date: `date` tracks the event's start on existing rows, so
+  // using it as the interval end yields a ~0 duration and every league passes.
+  const classification = classifyMetaEvent({
+    name: input.name,
+    startDate: input.startDate ?? null,
+    endDate: input.endDate ?? Number.NaN,
+    isOnline: input.source_fields?.isOnline ?? null,
+  })
+
   await db.insert(metaEvents).values({
     id: eventId,
     name: input.name,
     date: input.date,
+    startDate: input.startDate ?? null,
+    endDate: input.endDate ?? null,
     location: input.location ?? null,
     format: input.format,
     rounds: input.rounds ?? null,
@@ -195,6 +238,9 @@ export async function upsertMetaEvent(
     source: input.source,
     sourceId: input.sourceId,
     importedAt: now,
+    isExcluded: classification.excluded,
+    exclusionReason: classification.reason,
+    ...input.source_fields,
   })
 
   // Faction lookup loaded ONCE. resolveFaction() costs one or two SELECTs per

@@ -10,7 +10,11 @@ import { parsePendingLists } from './parse-lists'
 const SEED = `
 INSERT INTO dim_faction VALUES ('tyranids', 'Tyranids', 'xenos');
 INSERT INTO dim_faction_alias VALUES ('Tyranids', 'tyranids');
-INSERT INTO meta_events VALUES ('evt1', 'Test GT', ${new Date('2026-03-15').getTime()}, NULL, NULL, NULL, 'GT', 5, 40, 'bcp', 'bcp-1', ${Date.now()}, NULL, NULL, NULL);
+-- Columns named, not positional: a bare VALUES list breaks on every column
+-- added to meta_events, which is exactly what happened when start_date and
+-- the source scalars landed.
+INSERT INTO meta_events (id, name, date, format, rounds, player_count, source, source_id, imported_at)
+VALUES ('evt1', 'Test GT', ${new Date('2026-03-15').getTime()}, 'GT', 5, 40, 'bcp', 'bcp-1', ${Date.now()});
 `
 
 function createTestDb() {
@@ -88,7 +92,8 @@ describe('parsePendingLists', () => {
 
   it('skips events before 2026', async () => {
     await client.execute({
-      sql: `INSERT INTO meta_events VALUES (?, ?, ?, NULL, NULL, NULL, 'GT', 5, 40, 'bcp', 'bcp-old', ?, NULL, NULL, NULL)`,
+      sql: `INSERT INTO meta_events (id, name, date, format, rounds, player_count, source, source_id, imported_at)
+            VALUES (?, ?, ?, 'GT', 5, 40, 'bcp', 'bcp-old', ?)`,
       args: ['evt-old', 'Old GT', new Date('2024-06-15').getTime(), Date.now()],
     })
     await db.run(

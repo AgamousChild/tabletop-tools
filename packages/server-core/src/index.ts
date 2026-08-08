@@ -48,6 +48,15 @@ export {
   planDetachmentSync,
 } from './meta-detachment-sync'
 export {
+  classifyMetaEvent,
+  LONG_EVENT_DAYS,
+  type MetaEventClassification,
+  type MetaEventClassifyInput,
+  type MetaEventExclusionReason,
+} from './meta-event-classify'
+export { deleteMetaEvent, type DeleteMetaEventResult } from './meta-event-delete'
+export {
+  type MetaEventSourceFields,
   type MetaIngestPairing,
   type MetaIngestPlayer,
   runGlickoForEvent,

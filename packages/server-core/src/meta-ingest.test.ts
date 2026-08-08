@@ -221,6 +221,56 @@ describe('upsertMetaEvent', () => {
     expect(eventRows.rows[0]!.player_count).toBe(32)
   })
 
+  it('classifies at write time, so a long event is excluded without a backfill', async () => {
+    // The integration point every writer now depends on. bcp-scraper,
+    // apps/tournament's exportToMeta and new-meta's CSV import all pass
+    // startDate/endDate purely so this runs.
+    const { eventId } = await upsertMetaEvent(db, {
+      source: 'csv-import',
+      sourceId: 'imported-league',
+      name: 'Somebody Local League',
+      date: EVENT_DATE,
+      startDate: EVENT_DATE,
+      endDate: EVENT_DATE + 60 * 86_400_000,
+      format: 'GT',
+      players: [
+        { playerName: 'Alice', faction: 'aeldari', placement: 1, wins: 1, losses: 0, draws: 0 },
+      ],
+      pairings: [],
+    })
+
+    const rows = await client.execute({
+      sql: `SELECT is_excluded, exclusion_reason, start_date, end_date FROM meta_events WHERE id = ?`,
+      args: [eventId],
+    })
+    expect(rows.rows[0]!.is_excluded).toBe(1)
+    expect(rows.rows[0]!.exclusion_reason).toBe('long_duration')
+    expect(rows.rows[0]!.start_date).toBe(EVENT_DATE)
+  })
+
+  it('keeps a one-day event, which is what a null end date collapses to', async () => {
+    const { eventId } = await upsertMetaEvent(db, {
+      source: 'native',
+      sourceId: 'native-one-day',
+      name: 'Micah Runs A GT',
+      date: EVENT_DATE,
+      startDate: EVENT_DATE,
+      endDate: EVENT_DATE,
+      format: 'GT',
+      players: [
+        { playerName: 'Alice', faction: 'aeldari', placement: 1, wins: 1, losses: 0, draws: 0 },
+      ],
+      pairings: [],
+    })
+
+    const rows = await client.execute({
+      sql: `SELECT is_excluded, exclusion_reason FROM meta_events WHERE id = ?`,
+      args: [eventId],
+    })
+    expect(rows.rows[0]!.is_excluded).toBe(0)
+    expect(rows.rows[0]!.exclusion_reason).toBe(null)
+  })
+
   it('defaults playerCount to players.length when no override is given', async () => {
     const { eventId } = await upsertMetaEvent(db, {
       source: 'csv-import',
