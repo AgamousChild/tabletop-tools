@@ -65,6 +65,30 @@ trusted the apex origin — a working-looking sign-in page that could not sign a
 Micah wants league events and online/TTS events out of the meta **and** out of the
 event list. Nothing has been built. The design below is settled; the schema work is not.
 
+> **Built and live, 2026-08-07.** Read the rest of this section for the evidence, but
+> the decisions changed in two places:
+>
+> - **The `< 20 games` half of the rule was dropped.** It kept the 11 worst offenders,
+>   because game count *is* a league's weight in the meta — Liga de Veteranos (447
+>   games), Leodis Competitive League (322), Wargamers Welcome (384). Duration alone
+>   separates cleanly: longest real event 3.4 days, shortest league 30.3, nothing in
+>   between. Threshold is 7 days, sitting in a 27-day empty band.
+> - **Online GTs are kept, not excluded.** `isOnlineEvent` is not an exclusion
+>   criterion; long online events whose name matches `\bGT\b|grand tournament` are
+>   rescued. That keeps all 3 online GTs and still drops every online league.
+>
+> Result: 46 events excluded, 2,332 pairings out of the rollups, 104 junk frames
+> deleted. `classifyMetaEvent()` in `packages/server-core/src/meta-event-classify.ts`
+> owns the rule; migrations 0021 and 0022 add the columns.
+>
+> **The frames were the bigger half, and this section does not mention them.**
+> `generateFrames()` derives Event/Weekend/Month/Quarter frames from each event's
+> date, so leagues minted `quarter:2026:4`, `month:2026-12`, `weekend:2027-01-02` and
+> 46 Event frames of their own. Filtering games out of the rollups leaves those
+> frames in place, empty and still selectable — and one of them had already become
+> the default once, per the comment in `resolveDefaultFrame`. Excluding a league from
+> the rollups is not enough; it must not generate a frame at all.
+
 ### The rule (Micah's, and it is the right one)
 
 > Any event lasting more than one week with fewer than 20 games.
@@ -93,6 +117,23 @@ So this needs a schema column plus a backfill of 403 events. `BcpApiClient.getEv
 already exists and `meta_events.source_id` holds the BCP id, so it is 403 calls and no
 re-scrape of pairings.
 
+> **Correction, 2026-08-07.** The paragraph above is right about the code and wrong
+> about the data. `scrape.ts:253` does read `event.endDate`, but the value actually
+> stored in `meta_events.date` is the event's **start**, at local midnight, on every
+> row checked:
+>
+> ```
+> Leodis Competitive League   BCP start 2025-12-01T10:00Z   BCP end 2026-05-31T18:00Z
+>                             stored date 2025-12-01T05:00Z
+> LVO 2025 40k Champs         BCP start 2025-01-16T18:00Z   BCP end 2025-01-20T02:45Z
+>                             stored date 2025-01-16T05:00Z
+> ```
+>
+> So `date` could not be used as the interval end — `(date - start_date)` came out at
+> roughly zero or slightly negative. Migration 0022 adds an explicit `end_date` rather
+> than redefining `date`, because every frame, rollup and cube row is keyed on `date`
+> as it stands and moving it would silently re-bucket the entire meta.
+
 ### What BCP actually returns
 
 This is the important part. **Our TypeScript interfaces are what we chose to read, not
@@ -109,6 +150,20 @@ metrics, name, owner, playerCounts, scorecardId, softScores, sponsored, status,
 teamEventOptions, ticketing, updated_at
 ```
 
+> **Added 2026-08-07**, from dumping all 403 payloads rather than one sample. Keys the
+> list above missed, with the number of events carrying each:
+>
+> ```
+> gameStore 108/403, podRound 72/403, gwoEvent 71/403,
+> teamPlayerCounts 6/403, onlineEventLink 3/403, teamScorecardId 3/403
+> ```
+>
+> `leagues` is on 366/403, not all of them, and `playerCounts` / `eventUsers` /
+> `countLabel` / `countString` are absent on 6 — including LVO XII. `mapEvent` read
+> `raw.playerCounts.total` unguarded and threw on those; it only never fired in
+> practice because the scrape path reaches events through `searchEvents`, not
+> `getEvent`.
+
 - `dates: {start, end}` — both present. This is the duration.
 - **`isOnlineEvent`** — a real boolean, and it is correct. `true` only for the Global
   Online GT among those sampled. TTS/online filtering needs no name matching.
@@ -119,6 +174,14 @@ teamEventOptions, ticketing, updated_at
 
 - **`meta_events.format` is useless here.** Only ever `GT`, `Major`, `Super Major`,
   `RTT`. Every league is labelled `GT`.
+- **`format.leagueEvent` is a trap.** It exists in the payload, it is named exactly
+  what you want, and it is `false` on all 400 events that fetched — including
+  "TAGS 40K League, Season 2", which runs 178 days. Do not reach for it.
+- **Nothing structural separates an online GT from an online league.** Wargamers
+  Welcome Global Online GT (40 days, 384 games) and Art of War TTS League Season 1
+  (48 days, 259 games) both run 5 rounds and are identical in every field. The name
+  is the only signal, which is why the GT-name rescue in `classifyMetaEvent` exists
+  and is scoped to online events.
 - **The `leagues` field is a red herring.** Every event carries it, including LVO and
   War in the Wastelands — and the latter shares a league id (`BYaaUfKum7z0`) with
   Kalispell Crusade GT. It is BCP's organiser grouping, not a "this is a league" flag.
@@ -145,6 +208,25 @@ nothing and would have avoided the 403-call backfill now required.
 `Art of War TTS League Season 1` errored on fetch — no `dates` on the response. Some
 older events will not backfill cleanly. The filter must handle a missing duration
 rather than assume one.
+
+> **Confirmed, and the fetch failures are not stable.** Art of War fetched fine on the
+> next run; three different events 404 instead. `classifyMetaEvent` never excludes on
+> unknown duration — one of the permanent 404s is *Show Me Showdown Warhammer 40k
+> Championships*, which carries 423 games.
+
+---
+
+## Found while doing this, and much larger: May 2026 has no pairings
+
+76 of 77 May 2026 events have zero `meta_pairings` rows. 71 of them have player rows,
+so the scrape wrote events and players and then failed on pairings. June and July are
+healthy only because `scrape-jun-jul.ts` backfilled exactly that window; May was never
+covered.
+
+Missing from every rollup: THE BRISTOL 40K SUPER MAJOR (338 players), Warhammer Open
+Dallas (296), GERMAN SUPER MAJOR 2026 (257), Bay Area Open (161) and ~73 others —
+4,627 players in total. This distorts the meta considerably more than the 46 leagues
+did. Find out why that run lost pairings before re-running it.
 
 ---
 
