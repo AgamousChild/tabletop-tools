@@ -1,5 +1,6 @@
 import { createClient } from '@libsql/client'
 import { createDbFromClient } from '@tabletop-tools/db'
+import { applyTestSchema } from '@tabletop-tools/db/src/test-schema'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { createCallerFactory } from '../trpc'
@@ -9,65 +10,12 @@ const client = createClient({ url: ':memory:' })
 const db = createDbFromClient(client)
 
 beforeAll(async () => {
+  // Real schema from the committed migrations. The hand-rolled CREATE TABLEs
+  // that used to live here drifted every time a shared table gained a column —
+  // three times now, most recently tournaments.end_date.
+  await applyTestSchema(client)
+
   await client.executeMultiple(`
-    CREATE TABLE IF NOT EXISTS "user" (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT UNIQUE NOT NULL,
-      email_verified INTEGER NOT NULL DEFAULT 0,
-      image TEXT,
-      username TEXT UNIQUE,
-      display_username TEXT UNIQUE,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS tournaments (
-      id TEXT PRIMARY KEY,
-      to_user_id TEXT NOT NULL REFERENCES "user"(id),
-      name TEXT NOT NULL,
-      event_date INTEGER NOT NULL, end_date INTEGER,
-      location TEXT,
-      format TEXT NOT NULL,
-      total_rounds INTEGER NOT NULL,
-      status TEXT NOT NULL DEFAULT 'DRAFT',
-      description TEXT,
-      image_url TEXT,
-      external_link TEXT,
-      start_time TEXT,
-      latitude REAL,
-      longitude REAL,
-      mission_pool TEXT,
-      require_photos INTEGER NOT NULL DEFAULT 0,
-      include_twists INTEGER NOT NULL DEFAULT 0,
-      include_challenger INTEGER NOT NULL DEFAULT 0,
-      max_players INTEGER,
-      created_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS tournament_players (
-      id TEXT PRIMARY KEY,
-      tournament_id TEXT NOT NULL REFERENCES tournaments(id),
-      user_id TEXT NOT NULL REFERENCES "user"(id),
-      display_name TEXT NOT NULL,
-      faction TEXT NOT NULL,
-      detachment TEXT,
-      list_text TEXT,
-      list_id TEXT,
-      list_locked INTEGER NOT NULL DEFAULT 0,
-      checked_in INTEGER NOT NULL DEFAULT 0,
-      dropped INTEGER NOT NULL DEFAULT 0,
-      registered_at INTEGER NOT NULL,
-      faction_entity_id TEXT,
-      detachment_entity_id TEXT,
-      placement INTEGER
-    );
-    CREATE TABLE IF NOT EXISTS tournament_awards (
-      id TEXT PRIMARY KEY,
-      tournament_id TEXT NOT NULL REFERENCES tournaments(id),
-      name TEXT NOT NULL,
-      description TEXT,
-      recipient_id TEXT REFERENCES tournament_players(id),
-      created_at INTEGER NOT NULL
-    );
     INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)
     VALUES ('to-1', 'Alice', 'alice@example.com', 0, 0, 0);
     INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)

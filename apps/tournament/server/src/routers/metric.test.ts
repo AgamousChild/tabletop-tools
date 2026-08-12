@@ -1,5 +1,6 @@
 import { createClient } from '@libsql/client'
 import { createDbFromClient } from '@tabletop-tools/db'
+import { applyTestSchema } from '@tabletop-tools/db/src/test-schema'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { createCallerFactory } from '../trpc'
@@ -9,62 +10,12 @@ const client = createClient({ url: ':memory:' })
 const db = createDbFromClient(client)
 
 beforeAll(async () => {
+  // Real schema from the committed migrations. The hand-rolled CREATE TABLEs
+  // that used to live here drifted every time a shared table gained a column —
+  // three times now, most recently tournaments.end_date.
+  await applyTestSchema(client)
+
   await client.executeMultiple(`
-    CREATE TABLE IF NOT EXISTS "user" (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT UNIQUE NOT NULL,
-      email_verified INTEGER NOT NULL DEFAULT 0,
-      image TEXT,
-      username TEXT UNIQUE,
-      display_username TEXT UNIQUE,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS tournaments (
-      id TEXT PRIMARY KEY,
-      to_user_id TEXT NOT NULL REFERENCES "user"(id),
-      name TEXT NOT NULL,
-      event_date INTEGER NOT NULL, end_date INTEGER,
-      location TEXT,
-      format TEXT NOT NULL,
-      total_rounds INTEGER NOT NULL,
-      status TEXT NOT NULL DEFAULT 'DRAFT',
-      description TEXT,
-      image_url TEXT,
-      external_link TEXT,
-      start_time TEXT,
-      latitude REAL,
-      longitude REAL,
-      mission_pool TEXT,
-      require_photos INTEGER NOT NULL DEFAULT 0,
-      include_twists INTEGER NOT NULL DEFAULT 0,
-      include_challenger INTEGER NOT NULL DEFAULT 0,
-      max_players INTEGER,
-      created_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS ranking_metric (
-      id TEXT PRIMARY KEY,
-      key TEXT NOT NULL UNIQUE,
-      label TEXT NOT NULL,
-      description TEXT
-    );
-    CREATE TABLE IF NOT EXISTS tournament_pairing_metric (
-      id TEXT PRIMARY KEY,
-      tournament_id TEXT NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
-      ranking_metric_id TEXT NOT NULL REFERENCES ranking_metric(id),
-      sort_order INTEGER NOT NULL,
-      enabled INTEGER NOT NULL DEFAULT 1,
-      CONSTRAINT uq_tourn_pairing_metric UNIQUE(tournament_id, ranking_metric_id)
-    );
-    CREATE TABLE IF NOT EXISTS tournament_placing_metric (
-      id TEXT PRIMARY KEY,
-      tournament_id TEXT NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
-      ranking_metric_id TEXT NOT NULL REFERENCES ranking_metric(id),
-      sort_order INTEGER NOT NULL,
-      enabled INTEGER NOT NULL DEFAULT 1,
-      CONSTRAINT uq_tourn_placing_metric UNIQUE(tournament_id, ranking_metric_id)
-    );
     INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)
     VALUES ('to-1', 'Alice', 'alice@example.com', 0, 0, 0);
     INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at)
