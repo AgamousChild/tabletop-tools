@@ -17,6 +17,7 @@ import type { BcpEvent, BcpPairing } from './bcp-api'
 import { BcpApiClient } from './bcp-api'
 import { authenticateBcp } from './cognito'
 import { loadFactionMap, normalizeFaction } from './faction-map'
+import { reapStaleJobs } from './reap-stale-jobs'
 
 interface ScrapeConfig {
   bcpEmail: string
@@ -61,6 +62,17 @@ export async function runScrape(
 ): Promise<{ jobId: string }> {
   const { bcpEmail, bcpPassword, db } = config
   const jobId = generateId()
+
+  // Any previous run that died without reaching the catch below — CPU limit,
+  // deploy, aborted caller — is still marked 'running'. Close those out first,
+  // so the job table distinguishes a live run from a corpse. Non-fatal: a
+  // failure here must not stop the scrape it precedes.
+  try {
+    const reaped = await reapStaleJobs(db)
+    if (reaped > 0) console.warn(`Marked ${reaped} abandoned scrape job(s) as failed`)
+  } catch (reapErr) {
+    console.warn(`Stale-job reap failed (continuing): ${String(reapErr)}`)
+  }
 
   // Create job record
   await db.insert(bcpScrapeJobs).values({
