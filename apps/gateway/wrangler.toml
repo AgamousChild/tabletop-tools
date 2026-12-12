@@ -36,3 +36,7 @@ service = "tabletop-tools-data-import"
 [[services]]
 binding = "BRAIN_API"
 service = "tabletop-tools-brain"
+
+[[r2_buckets]]
+binding = "SITE_DOCS"
+bucket_name = "tabletop-tools-brain"
