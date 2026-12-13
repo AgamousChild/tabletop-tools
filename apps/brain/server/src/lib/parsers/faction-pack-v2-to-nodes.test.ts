@@ -173,8 +173,8 @@ describe('convertPackExtractToNodes — 11e split-emission mode', () => {
     expect(result.patches.length).toBeGreaterThan(0)
     for (const p of result.patches) {
       expect(p.fallbackNode).toBeDefined()
-      expect(p.fallbackNode.id.startsWith('11e:')).toBe(true)
-      expect(p.fallbackNode.edition).toBe('11th')
+      expect(p.fallbackNode!.id.startsWith('11e:')).toBe(true)
+      expect(p.fallbackNode!.edition).toBe('11th')
     }
   })
 })
@@ -412,6 +412,171 @@ describe('applyFactionPackPatches', () => {
     const result = applyFactionPackPatches(twins, [patch])
     expect(result.extraRefs).toHaveLength(1)
     expect(result.extraRefs[0]!.rel).toBe('can_lead')
+  })
+})
+
+describe('errata "Change to:" overlays (updates-only packs)', () => {
+  // Regression for the Dec 2026 GW pack refresh: the packs are updates-only
+  // documents whose detachment sections carry "X Enhancement Change to: '...'"
+  // entries. Those parse into `extract.errata` — they MUST also come back as
+  // DatasheetPatch overlays so the 11e twin's body gets rewritten, not just a
+  // side-car commentary node.
+  const UPDATES_PACK = `## FACTION
+
+
+#### RULES UPDATES
+
+This section presents updates to your faction's rules.
+
+
+#### UPDATES
+
+
+##### BONK BRIGADE DETACHMENT
+
+Loud Horn Enhancement Change to: ' BONK BOSS model only. The bearer has the Honk ability, and it has the NOISE Faction keyword instead of the BONK Faction keyword.' Go Fasta Stratagem, Effect Section Change to: 'Select one friendly NOISE unit within 6" of your unit. It goes fasta until the end of the turn.' Last Gasp Stratagem Change to: ' WHEN : Any phase, when the last model in a unit is destroyed. TARGET : One NOISE unit from your army that is in Reserves. EFFECT : Set your unit up anywhere wholly within 9" of that destroyed model. RESTRICTIONS : You cannot use this Stratagem more than once per battle round.
+`
+  let result: ReturnType<typeof convertPackExtractToNodes>
+  beforeAll(() => {
+    const extract = parseFactionPackV2(UPDATES_PACK, { faction: 'orks' })
+    result = convertPackExtractToNodes(extract, 'orks', '2026-12-12T00:00:00Z', '11th')
+  })
+
+  function detTwin(): Node {
+    return {
+      id: '11e:det:orks:bonk-brigade',
+      layer: 'faction',
+      category: 'detachment-rule',
+      title: 'Bonk Brigade',
+      content: 'Detachment rule body.',
+      summary: 'Bonk Brigade.',
+      factionId: 'orks',
+      detachmentId: '11e:det:orks:bonk-brigade',
+      edition: '11th',
+      sources: [{ type: 'wahapedia', title: 'Wahapedia', retrievedAt: '2026-04-08T00:00:00Z' }],
+      refs: [],
+      version: 1,
+      keywords: [],
+    }
+  }
+  function enhTwin(): Node {
+    return {
+      id: '11e:det:orks:bonk-brigade:loud-horn',
+      layer: 'faction',
+      category: 'enhancement',
+      title: 'Loud Horn',
+      content: '**Cost:** 15\n\nOld horn text that the errata replaces.',
+      summary: 'Loud Horn — old.',
+      factionId: 'orks',
+      detachmentId: '11e:det:orks:bonk-brigade',
+      edition: '11th',
+      sources: [{ type: 'wahapedia', title: 'Wahapedia', retrievedAt: '2026-04-08T00:00:00Z' }],
+      refs: [],
+      version: 1,
+      keywords: [],
+    }
+  }
+  function stratTwin(id: string, title: string): Node {
+    return {
+      id,
+      layer: 'faction',
+      category: 'stratagem',
+      title,
+      content:
+        '**Type:** Bonk Brigade – Strategic Ploy Stratagem\n**CP:** 1\n\nWHEN: Your Movement phase.\n\nTARGET: One Bonk unit from your army.\n\nEFFECT: Old effect text.',
+      summary: 'old',
+      factionId: 'orks',
+      detachmentId: '11e:det:orks:bonk-brigade',
+      edition: '11th',
+      when: 'Your Movement phase.',
+      target: 'One Bonk unit from your army.',
+      effect: 'Old effect text.',
+      cpCost: 1,
+      sources: [{ type: 'wahapedia', title: 'Wahapedia', retrievedAt: '2026-04-08T00:00:00Z' }],
+      refs: [],
+      version: 1,
+      keywords: [],
+    }
+  }
+
+  it('emits an enhancement errata-replace patch keyed by the detachment parentSlug', () => {
+    const p = result.patches.find(
+      (x) => x.category === 'enhancement' && x.targetSlug === 'loud-horn',
+    )
+    expect(p).toBeDefined()
+    expect(p?.parentSlug).toBe('bonk-brigade')
+    expect(p?.errataReplace?.text).toMatch(/^BONK BOSS model only/)
+    expect(p?.errataReplace?.sections).toBeUndefined()
+  })
+
+  it('emits a section-scoped stratagem patch for "X Stratagem, Effect Section Change to:"', () => {
+    const p = result.patches.find((x) => x.category === 'stratagem' && x.targetSlug === 'go-fasta')
+    expect(p).toBeDefined()
+    expect(p?.parentSlug).toBe('bonk-brigade')
+    expect(p?.errataReplace?.sections).toEqual(['effect'])
+  })
+
+  it('rewrites the enhancement twin body and preserves the cost header', () => {
+    const twins = [detTwin(), enhTwin()]
+    const r = applyFactionPackPatches(
+      twins,
+      result.patches.filter((p) => p.errataReplace),
+      '2026-12-09',
+    )
+    // Only the enhancement twin is present — the two stratagem patches
+    // stay unmatched (and must not fabricate fallback nodes).
+    expect(r.applied).toBe(1)
+    expect(r.fallbackNodes).toEqual([])
+    const enh = twins[1]!
+    expect(enh.content).toContain('**Cost:** 15')
+    expect(enh.content).toMatch(/BONK BOSS model only\. The bearer has the Honk ability/)
+    expect(enh.content).not.toContain('Old horn text')
+    expect(enh.updatedInEleventh).toBe(true)
+  })
+
+  it('splices a section-scoped replacement into the stratagem, keeping untouched sections', () => {
+    const twins = [detTwin(), stratTwin('11e:det:orks:bonk-brigade:go-fasta', 'GO FASTA')]
+    applyFactionPackPatches(
+      twins,
+      result.patches.filter((p) => p.errataReplace),
+    )
+    const strat = twins[1]!
+    expect(strat.effect).toBe(
+      'Select one friendly NOISE unit within 6" of your unit. It goes fasta until the end of the turn.',
+    )
+    expect(strat.content).toContain('WHEN: Your Movement phase.')
+    expect(strat.content).toContain('It goes fasta until the end of the turn.')
+    expect(strat.content).not.toContain('Old effect text')
+    expect(strat.content).toContain('**CP:** 1')
+    expect(strat.when).toBe('Your Movement phase.')
+  })
+
+  it('rebuilds a stratagem from a labeled full WHEN/TARGET/EFFECT/RESTRICTIONS replacement', () => {
+    const twins = [detTwin(), stratTwin('11e:det:orks:bonk-brigade:last-gasp', 'LAST GASP')]
+    applyFactionPackPatches(
+      twins,
+      result.patches.filter((p) => p.errataReplace),
+    )
+    const strat = twins[1]!
+    expect(strat.when).toMatch(/^Any phase, when the last model/)
+    expect(strat.target).toMatch(/in Reserves\.$/)
+    expect(strat.effect).toMatch(/^Set your unit up anywhere/)
+    expect(strat.content).toContain(
+      'RESTRICTIONS: You cannot use this Stratagem more than once per battle round.',
+    )
+    expect(strat.content).not.toContain('Old effect text')
+  })
+
+  it('does not fabricate fallback nodes for unmatched errata overlays', () => {
+    // An errata overlay with no matching twin must NOT emit a fallback node —
+    // the errata commentary node already carries the text.
+    const r = applyFactionPackPatches(
+      [],
+      result.patches.filter((p) => p.errataReplace),
+    )
+    expect(r.applied).toBe(0)
+    expect(r.fallbackNodes).toEqual([])
+    expect(r.unmatched.length).toBeGreaterThanOrEqual(3)
   })
 })
 

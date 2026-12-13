@@ -138,6 +138,13 @@ export interface ErrataTarget {
     | 'unknown'
   name: string
   subsection?: string
+  /**
+   * The section heading the entry was parsed under (e.g. the
+   * `##### KHORNE DAEMONKIN DETACHMENT` heading for a detachment-scoped
+   * updates entry). Lets downstream consumers resolve which detachment a
+   * "X Enhancement Change to: '...'" entry belongs to.
+   */
+  parent?: string
 }
 
 export interface ErrataEntry {
@@ -1824,16 +1831,34 @@ function splitInlineErrata(
     // nextStart and use that.
     let endIdx = nextStart
     if (i + 1 < verbPositions.length) {
-      // Walk backward from nextStart to find a sentence-end ('.', '!', '?'
-      // followed by a space + Capital), which marks where the entry's body
-      // stops and the next target begins.
-      // Heuristic: use ". " then capital letter scan
-      for (let j = nextStart - 1; j > verbEnd; j--) {
-        const ch = text[j]
-        if (ch === '.' || ch === '!' || ch === '?') {
-          if (text[j + 1] === ' ' && /[A-Z]/.test(text[j + 2] ?? '')) {
-            endIdx = j + 1
-            break
+      const span = text.slice(verbEnd, nextStart)
+      // Quote-aware boundary: when the body opens with a quote ("Change to:
+      // 'NEW TEXT.'"), the entry ends at the CLOSING quote, not at the first
+      // sentence break — periods inside the quoted replacement are not entry
+      // boundaries, and the ".'" that actually ends it has no ". " break.
+      // Closing quote = sentence punctuation immediately followed by a quote
+      // char (possessives like "units' melee" never have punctuation before
+      // the apostrophe). Take the LAST such match before the next verb: any
+      // earlier matches are quote-like patterns inside the replacement.
+      if (/^\s*['''']/.test(span)) {
+        const closeRe = /[.!?"]\s*['''']/g
+        let close = -1
+        let cm: RegExpExecArray | null
+        while ((cm = closeRe.exec(span)) !== null) close = cm.index + cm[0].length
+        if (close > 0) endIdx = verbEnd + close
+      }
+      if (endIdx === nextStart) {
+        // Walk backward from nextStart to find a sentence-end ('.', '!', '?'
+        // followed by a space + Capital), which marks where the entry's body
+        // stops and the next target begins.
+        // Heuristic: use ". " then capital letter scan
+        for (let j = nextStart - 1; j > verbEnd; j--) {
+          const ch = text[j]
+          if (ch === '.' || ch === '!' || ch === '?') {
+            if (text[j + 1] === ' ' && /[A-Z]/.test(text[j + 2] ?? '')) {
+              endIdx = j + 1
+              break
+            }
           }
         }
       }
@@ -1848,6 +1873,16 @@ function splitInlineErrata(
 
     // Replacement text inside quotes
     const replMatch = bodyText.match(/^['']([\s\S]+?)['']\s*\.?\s*$/)
+    let replacementText = replMatch ? replMatch[1]!.trim() : undefined
+    if (!replacementText && changeKind === 'replace' && /^['']/.test(bodyText)) {
+      // Opening quote with no closing quote — a common artifact on the last
+      // entry of a section (the PDF→markdown conversion drops the final
+      // quote). Take everything after the opening quote.
+      replacementText = bodyText
+        .slice(1)
+        .replace(/\s*['']?\s*$/, '')
+        .trim()
+    }
 
     entries.push({
       pages: [],
@@ -1855,10 +1890,11 @@ function splitInlineErrata(
         type: targetType,
         name: targetText || parentName || 'Unknown',
         subsection: parentName && targetText ? targetText : undefined,
+        parent: parentName,
       },
       changeKind,
       body: `${targetText} ${vp.verb} ${bodyText}`.trim(),
-      replacementText: replMatch ? replMatch[1]!.trim() : undefined,
+      replacementText,
     })
     prevEnd = endIdx
   }
