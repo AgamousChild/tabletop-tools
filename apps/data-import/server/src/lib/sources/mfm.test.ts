@@ -85,6 +85,45 @@ units:
       - Sword Brethren Squad
 `
 
+/**
+ * MFM v1.7 shape (Octolith-app/wh40k-11e-mfm, 9/12/2026): a detachment lists
+ * `objectives` (a detachment can grant more than one Force Disposition), and a
+ * unit can repeat with a `detachment` key carrying its price inside that
+ * detachment only.
+ */
+const SAMPLE_YAML_V17 = `name: Test Faction
+slug: test-faction
+version: "1.7"
+firstSeen: 2026-12-09
+detachments:
+  - name: Twin Purpose
+    dp: 3
+    objectives:
+      - TAKE AND HOLD
+      - PRIORITY ASSETS
+    enhancements: []
+  - name: Single Purpose
+    dp: 1
+    objectives:
+      - DISRUPTION
+    enhancements: []
+units:
+  - name: Star Shard
+    pricing:
+      - range: "[1,)"
+        label: Your Unit Costs
+        costs:
+          - { models: 1, points: 330 }
+  - name: Star Shard
+    groupTitle: In The Twin Purpose Detachment
+    detachment: Twin Purpose
+    pricing:
+      - range: "[1,)"
+        label: Your Unit Costs
+        costs:
+          - { models: 1, points: 375 }
+`
+
 describe('parseMfmFactionYaml', () => {
   it('parses identity fields', () => {
     const f = parseMfmFactionYaml(SAMPLE_YAML)
@@ -102,6 +141,35 @@ describe('parseMfmFactionYaml', () => {
     expect(cp.objective).toBe('TAKE AND HOLD')
     expect(cp.enhancements).toHaveLength(2)
     expect(cp.enhancements[1]!.leaderTo).toEqual(['Captain', 'Lieutenant'])
+  })
+
+  it('reads the v1.7 objectives list, joining multiple dispositions', () => {
+    const f = parseMfmFactionYaml(SAMPLE_YAML_V17)
+    expect(f.detachments.find((d) => d.name === 'Single Purpose')!.objective).toBe('DISRUPTION')
+    expect(f.detachments.find((d) => d.name === 'Twin Purpose')!.objective).toBe(
+      'TAKE AND HOLD / PRIORITY ASSETS',
+    )
+  })
+
+  it('keeps a detachment-only price apart from the unit base price', () => {
+    const f = parseMfmFactionYaml(SAMPLE_YAML_V17)
+    const shards = f.units.filter((u) => u.name === 'Star Shard')
+    expect(shards).toHaveLength(2)
+    expect(shards[0]!.detachment).toBeUndefined()
+    expect(shards[0]!.costing[0]!.costs[0]!.points).toBe(330)
+    expect(shards[1]!.detachment).toBe('Twin Purpose')
+    expect(shards[1]!.costing[0]!.costs[0]!.points).toBe(375)
+  })
+
+  it("repairs the upstream title-casing of possessives (Medusa'S → Medusa's)", () => {
+    const f = parseMfmFactionYaml(
+      SAMPLE_YAML_V17.replace('name: Twin Purpose', "name: Medusa'S Wrath").replace(
+        '- name: Star Shard\n    pricing',
+        '- name: Forgefather\u2019S Seekers\n    pricing',
+      ),
+    )
+    expect(f.detachments[0]!.name).toBe("Medusa's Wrath")
+    expect(f.units[0]!.name).toBe('Forgefather\u2019s Seekers')
   })
 
   it('preserves unique-detachment marker', () => {

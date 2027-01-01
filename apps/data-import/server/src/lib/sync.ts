@@ -653,6 +653,7 @@ export async function runSync(
           attachTo?: string[]
           wargear?: unknown
           legends?: true
+          detachment?: string
         }> = []
         let detachmentCount = 0
         const mfmDetachmentRows: Array<{
@@ -675,6 +676,7 @@ export async function runSync(
               ...(unit.attachTo ? { attachTo: unit.attachTo } : {}),
               ...(unit.wargear ? { wargear: unit.wargear } : {}),
               ...(unit.legends ? { legends: unit.legends as true } : {}),
+              ...(unit.detachment ? { detachment: unit.detachment } : {}),
             })
           }
           for (const d of f.detachments) {
@@ -829,7 +831,7 @@ export async function runSync(
 }
 
 /**
- * MFM faction slugs that exist in the upstream `BSData/wh40k-11e-mfm` repo as
+ * MFM faction slugs that exist in the upstream `Octolith-app/wh40k-11e-mfm` repo as
  * standalone YAML files. Determines which SM chapter / sub-faction BSData
  * catalogs keep their own slug versus rolling up to the parent faction.
  *

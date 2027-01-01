@@ -1,8 +1,11 @@
 /**
  * MFM (Munitorum Field Manual) source.
  *
- * Pulls per-faction YAML snapshots from BSData/wh40k-11e-mfm — a daily scrape
- * of <https://mfm.warhammer-community.com/>. The YAML carries data BSData does
+ * Pulls per-faction YAML snapshots from Octolith-app/wh40k-11e-mfm — a daily
+ * scrape of <https://mfm.warhammer-community.com/>. The scrape used to live at
+ * BSData/wh40k-11e-mfm; that whole GitHub organisation answered 404 on
+ * 2027-01-01 and the new repository (created 2026-12-09, same layout, carries
+ * MFM v1.7) is where the data continues. The YAML carries data BSData does
  * not surface cleanly: tiered costing ({models, points} per range like `[1,2]`
  * or `[3,)`), wargear costs, leader `attachTo` lists, and detachments with DP,
  * unique-detachment markers, and enhancement leader-grant lists.
@@ -11,12 +14,12 @@
  * R2 files keyed to BSData datasheet ids rather than embedded in UnitProfile;
  * consumers join at read time and a re-ingest only rewrites the MFM files.
  *
- * Shape mirrors the upstream zod schema in BSData/wh40k-11e-mfm/src/model.ts;
+ * Shape mirrors the upstream zod schema in Octolith-app/wh40k-11e-mfm/src/model.ts;
  * we keep only the fields we actually consume.
  */
 import { parse as parseYaml } from 'yaml'
 
-const DEFAULT_REPO = 'BSData/wh40k-11e-mfm'
+const DEFAULT_REPO = 'Octolith-app/wh40k-11e-mfm'
 const DEFAULT_BRANCH = 'main'
 
 interface GitHubTreeItem {
@@ -54,6 +57,13 @@ export interface MfmUnit {
   attachTo?: string[]
   wargear?: MfmWargear[]
   legends?: true
+  /**
+   * Set when this entry is the unit's price INSIDE one named detachment
+   * (MFM v1.7, e.g. the C'tan in Pantheon of Woe). The same unit also appears
+   * without this key carrying its ordinary price — consumers that want "the
+   * unit's points" must skip entries that have it.
+   */
+  detachment?: string
 }
 
 export interface MfmEnhancement {
@@ -74,6 +84,12 @@ export interface MfmDetachment {
   name: string
   /** `null` when the source page omits a DP cost. */
   dp: number | null
+  /**
+   * Force Disposition(s) the detachment grants. MFM v1.7 lists them
+   * (`objectives:`), and a detachment can grant more than one; they are joined
+   * with " / " because every consumer treats this as a display label. Older
+   * snapshots carried a single `objective:` string, still accepted.
+   */
   objective: string | null
   /** Sub-faction keyword the detachment is restricted to (UNIQUE banner). */
   unique?: string
@@ -214,6 +230,15 @@ export function parseMfmFactionYaml(yamlText: string): MfmFactionContent {
   return result
 }
 
+/**
+ * The upstream scraper title-cases names word by word and treats an apostrophe
+ * as a word break, so possessives arrive as "Medusa'S Wrath". Lower-case that
+ * one letter back; nothing else about the name is touched.
+ */
+function fixPossessiveCasing(name: string): string {
+  return name.replace(/(['\u2019])S\b/g, '$1s')
+}
+
 function normalizeUnits(raw: unknown): MfmUnit[] {
   if (!Array.isArray(raw)) return []
   const out: MfmUnit[] = []
@@ -226,7 +251,7 @@ function normalizeUnits(raw: unknown): MfmUnit[] {
     // diverge.
     const costing = normalizeCosting(r['pricing'])
     if (costing.length === 0) continue
-    const unit: MfmUnit = { name: r['name'], costing }
+    const unit: MfmUnit = { name: fixPossessiveCasing(r['name']), costing }
     if (typeof r['groupTitle'] === 'string') unit.groupTitle = r['groupTitle']
     if (r['role'] === 'leader' || r['role'] === 'support') unit.role = r['role']
     if (Array.isArray(r['attachTo'])) {
@@ -244,6 +269,9 @@ function normalizeUnits(raw: unknown): MfmUnit[] {
       if (wg.length > 0) unit.wargear = wg
     }
     if (r['legends'] === true) unit.legends = true
+    if (typeof r['detachment'] === 'string' && r['detachment'].length > 0) {
+      unit.detachment = r['detachment']
+    }
     out.push(unit)
   }
   return out
@@ -282,7 +310,15 @@ function normalizeDetachments(raw: unknown): MfmDetachment[] {
     const r = d as Record<string, unknown>
     if (typeof r['name'] !== 'string') continue
     const dp = typeof r['dp'] === 'number' ? r['dp'] : null
-    const objective = typeof r['objective'] === 'string' ? r['objective'] : null
+    const objectiveList = Array.isArray(r['objectives'])
+      ? (r['objectives'] as unknown[]).filter((x): x is string => typeof x === 'string')
+      : []
+    const objective =
+      objectiveList.length > 0
+        ? objectiveList.join(' / ')
+        : typeof r['objective'] === 'string'
+          ? r['objective']
+          : null
     const enhancements: MfmEnhancement[] = []
     if (Array.isArray(r['enhancements'])) {
       for (const e of r['enhancements'] as unknown[]) {
@@ -303,7 +339,12 @@ function normalizeDetachments(raw: unknown): MfmDetachment[] {
         enhancements.push(enh)
       }
     }
-    const det: MfmDetachment = { name: r['name'], dp, objective, enhancements }
+    const det: MfmDetachment = {
+      name: fixPossessiveCasing(r['name']),
+      dp,
+      objective,
+      enhancements,
+    }
     if (typeof r['unique'] === 'string') det.unique = r['unique']
     out.push(det)
   }
