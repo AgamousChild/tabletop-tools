@@ -121,6 +121,24 @@ describe('parseMfmCosting', () => {
     expect(derived.minCost).toBe(80)
   })
 
+  it('ignores a detachment-only price so the base price stands, even when it is cheaper', () => {
+    const tier = (points: number) => [
+      { range: '[1,)', label: 'Your Unit Costs', costs: [{ models: 1, points }] },
+    ]
+    const sample = JSON.stringify([
+      { datasheetId: 'shard-1', factionSlug: 'necrons', name: 'Star Shard', costing: tier(330) },
+      {
+        datasheetId: 'shard-1',
+        factionSlug: 'necrons',
+        name: 'Star Shard',
+        detachment: 'Twin Purpose',
+        costing: tier(300),
+      },
+    ])
+    const result = parseMfmCosting(sample)
+    expect(result.byDatasheetId.get('shard-1')!.minCost).toBe(330)
+  })
+
   it('throws on non-array root', () => {
     expect(() => parseMfmCosting('{}')).toThrow(/expected a JSON array/i)
   })

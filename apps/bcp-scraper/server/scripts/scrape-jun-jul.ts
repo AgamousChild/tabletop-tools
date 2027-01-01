@@ -465,10 +465,32 @@ async function main() {
         sourceId: searchEvent.id,
         name: searchEvent.name,
         date: new Date(searchEvent.endDate).getTime(),
+        // Without both ends there is no duration, and with no duration
+        // classifyMetaEvent keeps the event — so re-running this script
+        // without these would put leagues straight back into the meta.
+        startDate: new Date(searchEvent.startDate).getTime(),
+        endDate: new Date(searchEvent.endDate).getTime(),
         location: buildLocation(searchEvent),
         format: 'GT',
         rounds: searchEvent.rounds,
         playerCount: searchEvent.playerCount,
+        source_fields: {
+          isOnline: searchEvent.isOnline,
+          isTeamEvent: searchEvent.isTeamEvent,
+          gwoEvent: searchEvent.gwoEvent,
+          pairingStyle: searchEvent.pairingStyle,
+          currentRound: searchEvent.currentRound,
+          statusStarted: searchEvent.statusStarted,
+          statusEnded: searchEvent.statusEnded,
+          playersCheckedIn: searchEvent.playersCheckedIn,
+          playersActive: searchEvent.playersActive,
+          playersDropped: searchEvent.playersDropped,
+          externalUrl: searchEvent.externalUrl,
+          scorecardId: searchEvent.scorecardId,
+          ownerName: searchEvent.ownerName,
+          sourceCreatedAt: searchEvent.sourceCreatedAt,
+          sourceUpdatedAt: searchEvent.sourceUpdatedAt,
+        },
         players,
         pairings,
       })

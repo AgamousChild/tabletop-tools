@@ -56,6 +56,13 @@ export const adminRouter = router({
         format: z.enum(['bcp-csv', 'tabletop-admiral-csv', 'generic-csv']),
         eventName: z.string().min(1),
         eventDate: z.string(), // ISO date string
+        /**
+         * Last day of the event, ISO date. Optional — omitted means it ends
+         * the day it starts. Supplying it is what lets classifyMetaEvent see
+         * a duration and exclude an imported league; without it a CSV-imported
+         * league would sit in the meta permanently.
+         */
+        eventEndDate: z.string().optional(),
         metaWindow: z.string().min(1),
         minRounds: z.number().int().min(1).optional(),
         minPlayers: z.number().int().min(2).optional(),
@@ -65,6 +72,7 @@ export const adminRouter = router({
       // Parse the CSV
       let records: TournamentRecord[]
       const eventDateTs = new Date(input.eventDate).getTime()
+      const eventEndDateTs = input.eventEndDate ? new Date(input.eventEndDate).getTime() : null
 
       if (input.format === 'bcp-csv') {
         const rec = parseBcpCsv(input.csv, {
@@ -117,6 +125,10 @@ export const adminRouter = router({
           sourceId: await csvEventSourceId(record),
           name: record.eventName || input.eventName,
           date: record.eventDate ? new Date(record.eventDate).getTime() : eventDateTs,
+          startDate: record.eventDate ? new Date(record.eventDate).getTime() : eventDateTs,
+          endDate:
+            eventEndDateTs ??
+            (record.eventDate ? new Date(record.eventDate).getTime() : eventDateTs),
           format: input.format,
           rounds: null,
           playerCount: record.players.length,

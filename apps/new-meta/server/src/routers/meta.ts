@@ -324,6 +324,7 @@ export const metaRouter = router({
         LEFT JOIN dim_detachment_combo dc ON ep.combo_id = dc.id
         LEFT JOIN dim_detachment dd ON ep.detachment_id = dd.id
         WHERE ep.faction_id = ${input.factionId}
+          AND me.is_excluded = 0
           ${listScope}
         ORDER BY ep.placement ASC, me.date DESC LIMIT 20
       `)

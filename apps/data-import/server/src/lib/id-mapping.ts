@@ -320,16 +320,39 @@ export function buildMfmUnitIdMapping(
   let unmatched = 0
   let ambiguous = 0
   for (const f of mfmFactions) {
+    const exactKeys = new Set(f.units.map((u) => mfmUnitMapKey(f.slug, u.name)))
+    // Unmatched "X With <wargear>" rows, grouped by the key of datasheet X.
+    const wargearSplits = new Map<string, string[]>()
     for (const unit of f.units) {
       const key = mfmUnitMapKey(f.slug, unit.name)
       const candidates = bucket.get(key)
       if (!candidates || candidates.length === 0) {
         unmatched++
+        const withAt = key.indexOf(' with ')
+        if (withAt > 0) {
+          const baseKey = key.slice(0, withAt)
+          wargearSplits.set(baseKey, [...(wargearSplits.get(baseKey) ?? []), key])
+        }
         continue
       }
       if (candidates.length > 1) ambiguous++
       map.set(key, candidates[0]!)
       matched++
+    }
+    // MFM v1.7 split some units into per-wargear rows ("Eradicator Squad With
+    // Melta Rifles") while the catalog still has one datasheet named X. Without
+    // this the datasheet silently keeps whatever points it had before the
+    // split. Only taken when it cannot be a guess: X exists in the catalog,
+    // MFM no longer prices X by its own name, and exactly one unmatched split
+    // row points at it.
+    for (const [baseKey, splitKeys] of wargearSplits) {
+      if (splitKeys.length !== 1 || exactKeys.has(baseKey)) continue
+      const candidates = bucket.get(baseKey)
+      if (!candidates || candidates.length === 0) continue
+      if (candidates.length > 1) ambiguous++
+      map.set(splitKeys[0]!, candidates[0]!)
+      matched++
+      unmatched--
     }
   }
   return { map, matched, unmatched, ambiguous }

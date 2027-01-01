@@ -90,13 +90,27 @@ export interface DatasheetPatch {
   /** Field overlay for the matching twin. */
   contentFields: Partial<Node>
   /**
+   * Errata "Change to:" replacement from a pack's RULES UPDATES section.
+   * When present, the apply pass splices `text` into the twin's body
+   * (preserving any leading `**Cost:**` / `**Type:**` metadata block)
+   * instead of copying contentFields verbatim. `sections` narrows the
+   * splice to named stratagem sections (e.g. "X Stratagem, Effect Section
+   * Change to: '...'" → `['effect']`); absent = full-body replacement.
+   */
+  errataReplace?: {
+    text: string
+    sections?: Array<'when' | 'target' | 'effect' | 'restrictions'>
+  }
+  /**
    * A fully-formed 11e node at an `11e:*`-prefixed id, used as a fallback
    * when no matching Wahapedia twin is found. This covers brand-new 11e
    * entities that don't exist in the 10e Wahapedia snapshot — new
    * detachments, new stratagems on those detachments, etc. Emitted by
-   * `applyFactionPackPatches` alongside the applied patches.
+   * `applyFactionPackPatches` alongside the applied patches. Absent on
+   * errata-replace patches — the errata commentary node already carries
+   * the text, so an unmatched overlay must not fabricate a new entity.
    */
-  fallbackNode: Node
+  fallbackNode?: Node
   /**
    * Fallback refs to emit alongside `fallbackNode` when the patch is
    * unmatched. Same purpose as `extraRefs` on matched patches — these
@@ -952,6 +966,26 @@ export function convertPackExtractToNodes(
       rel: 'supersedes',
       context: `Faction pack errata for ${title}. ${truncate(er.body, 100)}`,
     })
+
+    // 11e overlay: a "Change to:" entry REWRITES the target's rules text —
+    // the commentary node above is not enough, the twin's own body must
+    // carry the new text or every consumer keeps reading the stale rule
+    // (this is exactly what happened with the Dec 2026 updates-only packs).
+    if (isEleventh && er.changeKind === 'replace' && er.replacementText) {
+      const overlay = parseErrataOverlayTarget(er.target.name, er.target.type, er.target.parent)
+      if (overlay) {
+        patches.push({
+          factionId: canonicalFactionId,
+          category: overlay.category,
+          targetSlug: overlay.targetSlug,
+          parentSlug: overlay.parentSlug,
+          extraRefs: [],
+          contentFields: {},
+          errataReplace: { text: er.replacementText, sections: overlay.sections },
+          fallbackRefs: [],
+        })
+      }
+    }
   }
 
   // ── FAQs ─────────────────────────────────────────────────────────────────
@@ -978,6 +1012,156 @@ export function convertPackExtractToNodes(
   }
 
   return { nodes, refs, patches }
+}
+
+type StratSection = 'when' | 'target' | 'effect' | 'restrictions'
+const STRAT_SECTION_ORDER: readonly StratSection[] = ['when', 'target', 'effect', 'restrictions']
+
+/**
+ * Parse an errata entry's target name into overlay coordinates.
+ *
+ * Updates-section target names carry the entity kind as a suffix and an
+ * optional section qualifier after a comma:
+ *   "Disciple of Khorne Enhancement"              → enhancement, full replace
+ *   "Daemontide Stratagem, Effect Section"        → stratagem, ['effect']
+ *   "Relentless Rage Detachment Rule"             → faction-ability child
+ *
+ * Returns undefined when the name doesn't parse to a confident overlay —
+ * e.g. CP-cost qualifiers ("Mercy is Weakness, CP Cost") or contaminated
+ * names from malformed source text. Those stay commentary-node-only.
+ */
+function parseErrataOverlayTarget(
+  name: string,
+  type: string,
+  parent?: string,
+):
+  | {
+      category: 'enhancement' | 'stratagem' | 'faction-ability'
+      targetSlug: string
+      parentSlug?: string
+      sections?: StratSection[]
+    }
+  | undefined {
+  let entity: string | undefined
+  let kind: string | undefined
+  let qualifier: string | undefined
+  const m = name.match(/^(.+?)\s+(Enhancement|Stratagem|Detachment Rule)\b\s*[,–—-]?\s*(.*)$/i)
+  if (m) {
+    entity = m[1]!.trim()
+    kind = m[2]!.toLowerCase()
+    qualifier = m[3]?.trim() || undefined
+  } else if (type === 'enhancement' || type === 'stratagem') {
+    // Standalone `##### ENHANCEMENTS` / `##### STRATAGEMS` errata sections —
+    // the kind comes from the heading, the name may carry a qualifier.
+    const [head, ...rest] = name.split(/\s*,\s*/)
+    entity = head?.trim()
+    kind = type
+    qualifier = rest.join(', ').trim() || undefined
+  }
+  if (!entity || !kind) return undefined
+  // A period or colon inside the "entity" means the previous entry's body
+  // leaked into this target name (sentence fragments, "EFFECT:" labels) —
+  // don't risk landing the overlay on the wrong twin. Apostrophes stay legal
+  // ("Berzerker's Wrath", "More Gitz Over 'Ere!").
+  if (/[:.]/.test(entity)) return undefined
+
+  let sections: StratSection[] | undefined
+  if (qualifier) {
+    const found: StratSection[] = []
+    if (/\bwhen\b/i.test(qualifier)) found.push('when')
+    if (/\btarget\b/i.test(qualifier)) found.push('target')
+    if (/\beffect\b/i.test(qualifier)) found.push('effect')
+    if (/\brestriction/i.test(qualifier)) found.push('restrictions')
+    // Qualifier that names no body section (CP Cost, Last Sentence, …) —
+    // replacing the whole body from it would destroy unrelated text.
+    if (found.length === 0) return undefined
+    sections = found
+  }
+
+  const category =
+    kind === 'enhancement'
+      ? ('enhancement' as const)
+      : kind === 'stratagem'
+        ? ('stratagem' as const)
+        : ('faction-ability' as const)
+  return {
+    category,
+    targetSlug: slugify(entity),
+    parentSlug: parent ? slugify(parent.replace(/\s+DETACHMENT$/i, '')) : undefined,
+    sections,
+  }
+}
+
+/**
+ * Split a stratagem body into its labeled WHEN/TARGET/EFFECT/RESTRICTIONS
+ * sections. Returns an empty map for unlabeled text.
+ */
+function parseLabeledSections(text: string): Map<StratSection, string> {
+  const out = new Map<StratSection, string>()
+  const matches = [...text.matchAll(/\b(WHEN|TARGET|EFFECT|RESTRICTIONS)\s*:\s*/g)]
+  for (let i = 0; i < matches.length; i++) {
+    const key = matches[i]![1]!.toLowerCase() as StratSection
+    const start = matches[i]!.index! + matches[i]![0]!.length
+    const end = i + 1 < matches.length ? matches[i + 1]!.index! : text.length
+    out.set(key, text.slice(start, end).trim())
+  }
+  return out
+}
+
+/** Leading `**Key:** value` metadata lines of a twin's content, if any. */
+function leadingMetaBlock(content: string): string {
+  const meta: string[] = []
+  for (const line of content.split('\n')) {
+    if (line.startsWith('**')) meta.push(line)
+    else break
+  }
+  return meta.join('\n')
+}
+
+/**
+ * Apply an errata "Change to:" replacement onto a matched twin.
+ *
+ * - Stratagems: labeled replacements (WHEN:/TARGET:/EFFECT:…) and
+ *   section-scoped replacements splice into the twin's structured
+ *   when/target/effect fields and the content is rebuilt from the merged
+ *   sections. Untouched sections survive.
+ * - Everything else (enhancement, faction-ability): full-body replacement,
+ *   preserving the leading `**Cost:**`-style metadata block.
+ */
+function applyErrataReplaceToTwin(
+  twin: Node,
+  rep: { text: string; sections?: readonly StratSection[] },
+): void {
+  const meta = leadingMetaBlock(twin.content)
+  const withMeta = (body: string): string => (meta ? `${meta}\n\n${body}` : body)
+
+  if (twin.category === 'stratagem') {
+    const merged = parseLabeledSections(twin.content)
+    const incoming = parseLabeledSections(rep.text)
+    if (incoming.size === 0 && rep.sections && rep.sections.length > 0) {
+      // Unlabeled replacement scoped to named section(s).
+      for (const s of rep.sections) incoming.set(s, rep.text.trim())
+    }
+    if (incoming.size > 0) {
+      for (const [k, v] of incoming) merged.set(k, v)
+      const when = merged.get('when')
+      const target = merged.get('target')
+      const effect = merged.get('effect')
+      if (when) twin.when = when
+      if (target) twin.target = target
+      if (effect) twin.effect = effect
+      const body = STRAT_SECTION_ORDER.filter((s) => merged.has(s))
+        .map((s) => `${s.toUpperCase()}: ${merged.get(s)!}`)
+        .join('\n\n')
+      twin.content = withMeta(body)
+      twin.summary = truncate(effect ?? body, 150)
+      return
+    }
+    // Unlabeled full replace on a stratagem — fall through to body replace.
+  }
+
+  twin.content = withMeta(rep.text)
+  twin.summary = truncate(rep.text, 150)
 }
 
 /**
@@ -1178,6 +1362,26 @@ export function applyFactionPackPatches(
       twin = childIndex.get(
         `${patch.category}::${patch.factionId}::${parentSlug}::${patch.targetSlug}`,
       )
+      // Parent-agnostic fallback: errata-derived patches sometimes carry no
+      // parent (standalone ENHANCEMENTS/STRATAGEMS errata sections) or a
+      // heading-derived parent slug that differs from the twin detachment's
+      // canonical title. Accept a child match on (category, faction, target)
+      // alone when it is UNIQUE — ambiguous names stay unmatched.
+      if (!twin) {
+        const prefix = `${patch.category}::${patch.factionId}::`
+        const suffix = `::${patch.targetSlug}`
+        let found: Node | undefined
+        let ambiguous = false
+        for (const [key, node] of childIndex) {
+          if (!key.startsWith(prefix) || !key.endsWith(suffix)) continue
+          if (found && found !== node) {
+            ambiguous = true
+            break
+          }
+          found = node
+        }
+        if (found && !ambiguous) twin = found
+      }
     }
 
     if (!twin) {
@@ -1185,8 +1389,13 @@ export function applyFactionPackPatches(
       unmatched.push(`${patch.category}::${patch.factionId}::${parentSlug}::${patch.targetSlug}`)
       // Brand-new 11e entity — emit the fallback node so the content still
       // lands. Fallback IDs are already `11e:*`-prefixed by the emitter.
-      fallbackNodes.push(patch.fallbackNode)
-      for (const r of patch.fallbackRefs) fallbackRefs.push(r)
+      // Errata-replace patches carry no fallback: the errata commentary node
+      // already holds the text, and fabricating an entity node from a
+      // replacement snippet would create a bodiless duplicate.
+      if (patch.fallbackNode) {
+        fallbackNodes.push(patch.fallbackNode)
+        for (const r of patch.fallbackRefs) fallbackRefs.push(r)
+      }
       continue
     }
 
@@ -1213,6 +1422,10 @@ export function applyFactionPackPatches(
       if (key === 'title' && twinViaSuffixMatch) continue
       ;(twin as unknown as Record<string, unknown>)[key] = value
     }
+    // Errata "Change to:" replacement — splice the new rules text into the
+    // twin's body (and structured stratagem fields) rather than copying
+    // contentFields verbatim.
+    if (patch.errataReplace) applyErrataReplaceToTwin(twin, patch.errataReplace)
     twin.updatedInEleventh = true
 
     if (publishedAt) {

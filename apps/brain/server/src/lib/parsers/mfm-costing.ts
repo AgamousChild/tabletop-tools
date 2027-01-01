@@ -26,6 +26,11 @@ export interface MfmCostingRow {
   attachTo?: string[]
   wargear?: unknown
   legends?: true
+  /**
+   * Present when the row is the unit's price inside one named detachment
+   * (MFM v1.7). The unit's ordinary price is the row WITHOUT this key.
+   */
+  detachment?: string
 }
 
 export interface MfmCostingTier {
@@ -98,6 +103,10 @@ export function parseMfmCosting(jsonText: string): MfmCostingParseResult {
   for (const row of raw) {
     if (!row || typeof row !== 'object') continue
     if (!row.datasheetId) continue
+    // A detachment-only price is not the unit's price. Skipped rather than
+    // left to the cheaper-wins rule below, which would pick it whenever the
+    // detachment happens to discount the unit.
+    if (row.detachment) continue
     if (!Array.isArray(row.costing) || row.costing.length === 0) continue
 
     const derived = deriveCostingForDatasheet(row.costing)

@@ -38,6 +38,7 @@ interface Node {
   sources: any[]
   keywords: string[]
   qualityFlags?: string[]
+  edition?: string
 }
 
 let allNodes: Node[] = []
@@ -193,23 +194,32 @@ server.tool(
   async ({ name }) => {
     loadNodes()
     const lower = name.toLowerCase()
-    const node = allNodes.find(
-      (n) =>
-        n.title.toLowerCase() === lower &&
-        ![
-          'weapon',
-          'unit-ability',
-          'wargear-option',
-          'leader-attachment',
-          'unit-composition',
-        ].includes(n.category),
+    // Prefer the 11e node when both editions carry the same title — 11e is
+    // the target edition (Rule 5); the 10e twin is frozen legacy content and
+    // happens to sort first in the shard files.
+    const preferEleventh = (matches: Node[]): Node | undefined =>
+      matches.find((n) => n.edition === '11th') ?? matches[0]
+    const node = preferEleventh(
+      allNodes.filter(
+        (n) =>
+          n.title.toLowerCase() === lower &&
+          ![
+            'weapon',
+            'unit-ability',
+            'wargear-option',
+            'leader-attachment',
+            'unit-composition',
+          ].includes(n.category),
+      ),
     )
     if (!node) {
       // Try partial match
-      const partial = allNodes.find(
-        (n) =>
-          n.title.toLowerCase().includes(lower) &&
-          !['weapon', 'unit-ability', 'wargear-option'].includes(n.category),
+      const partial = preferEleventh(
+        allNodes.filter(
+          (n) =>
+            n.title.toLowerCase().includes(lower) &&
+            !['weapon', 'unit-ability', 'wargear-option'].includes(n.category),
+        ),
       )
       if (partial) {
         return { content: [{ type: 'text' as const, text: formatNode(partial, true) }] }

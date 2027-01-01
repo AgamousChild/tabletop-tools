@@ -7,6 +7,7 @@ import {
   TEST_USER,
 } from '@tabletop-tools/auth/src/test-helpers'
 import { createDbFromClient } from '@tabletop-tools/db'
+import { applyTestSchema } from '@tabletop-tools/db/src/test-schema'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { createServer } from './server'
@@ -16,70 +17,10 @@ const db = createDbFromClient(client)
 
 beforeAll(async () => {
   await setupAuthTables(client)
-  await client.executeMultiple(`
-    CREATE TABLE IF NOT EXISTS tournaments (
-      id TEXT PRIMARY KEY,
-      to_user_id TEXT NOT NULL REFERENCES "user"(id),
-      name TEXT NOT NULL,
-      event_date INTEGER NOT NULL,
-      location TEXT,
-      format TEXT NOT NULL,
-      total_rounds INTEGER NOT NULL,
-      status TEXT NOT NULL DEFAULT 'DRAFT',
-      description TEXT,
-      image_url TEXT,
-      external_link TEXT,
-      start_time TEXT,
-      latitude REAL,
-      longitude REAL,
-      mission_pool TEXT,
-      require_photos INTEGER NOT NULL DEFAULT 0,
-      include_twists INTEGER NOT NULL DEFAULT 0,
-      include_challenger INTEGER NOT NULL DEFAULT 0,
-      max_players INTEGER,
-      created_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS tournament_players (
-      id TEXT PRIMARY KEY,
-      tournament_id TEXT NOT NULL REFERENCES tournaments(id),
-      user_id TEXT NOT NULL REFERENCES "user"(id),
-      display_name TEXT NOT NULL,
-      faction TEXT NOT NULL,
-      detachment TEXT,
-      list_text TEXT,
-      list_id TEXT,
-      list_locked INTEGER NOT NULL DEFAULT 0,
-      checked_in INTEGER NOT NULL DEFAULT 0,
-      dropped INTEGER NOT NULL DEFAULT 0,
-      registered_at INTEGER NOT NULL,
-      faction_entity_id TEXT,
-      detachment_entity_id TEXT,
-      placement INTEGER
-    );
-    CREATE TABLE IF NOT EXISTS rounds (
-      id TEXT PRIMARY KEY,
-      tournament_id TEXT NOT NULL REFERENCES tournaments(id),
-      round_number INTEGER NOT NULL,
-      status TEXT NOT NULL DEFAULT 'PENDING',
-      start_time TEXT,
-      created_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS pairings (
-      id TEXT PRIMARY KEY,
-      round_id TEXT NOT NULL REFERENCES rounds(id),
-      table_number INTEGER NOT NULL,
-      player1_id TEXT NOT NULL,
-      player2_id TEXT,
-      mission TEXT NOT NULL,
-      player1_vp INTEGER,
-      player2_vp INTEGER,
-      result TEXT,
-      reported_by TEXT,
-      confirmed INTEGER NOT NULL DEFAULT 0,
-      to_override INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL
-    );
-  `)
+  // Real schema from the committed migrations. The hand-rolled CREATE TABLEs
+  // that used to live here drifted every time a shared table gained a column —
+  // three times now, most recently tournaments.end_date.
+  await applyTestSchema(client)
 })
 
 afterAll(() => client.close())

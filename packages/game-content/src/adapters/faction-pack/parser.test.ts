@@ -470,4 +470,45 @@ Page 12  —  Immolator, Abilities Change to: 'Burn it all: do thing.'
     // The errata body should be attached as detachmentRule
     expect(bof!.detachmentRule?.body).toContain('Immolation bonus')
   })
+
+  it('splits quote-terminated inline errata entries under a detachment heading', () => {
+    // Regression: the Dec 2026 faction packs are updates-only documents whose
+    // detachment sections carry run-on "X Change to: '...' Y Change to: '...'"
+    // text. The old sentence-break heuristic bled the previous entry's quoted
+    // replacement into the next entry's target name (".'" has no ". " break),
+    // losing both the replacementText and the target name.
+    const md = `## FACTION
+
+
+#### RULES UPDATES
+
+This section presents updates to your faction's rules.
+
+
+#### UPDATES
+
+
+##### BONK BRIGADE DETACHMENT
+
+Loud Horn Enhancement Change to: ' BONK BOSS model only. The bearer has the Honk ability, and it has the NOISE Faction keyword instead of the BONK Faction keyword.' Go Fasta Stratagem, Effect Section Change to: 'Select one friendly NOISE unit within 6" of your unit. It goes fasta until the end of the turn.' Last Gasp Stratagem Change to: ' WHEN : Any phase, when the last model in a unit is destroyed. TARGET : One NOISE unit from your army that is in Reserves. EFFECT : Set your unit up anywhere wholly within 9" of that destroyed model. RESTRICTIONS : You cannot use this Stratagem more than once per battle round.
+`
+    const r = parseFactionPackV2(md, { faction: 'orks' })
+    const replace = r.errata.filter((e) => e.changeKind === 'replace')
+    expect(replace.map((e) => e.target.name)).toEqual([
+      'Loud Horn Enhancement',
+      'Go Fasta Stratagem, Effect Section',
+      'Last Gasp Stratagem',
+    ])
+    // Every entry carries the detachment heading as its parent
+    for (const e of replace) {
+      expect(e.target.parent).toBe('BONK BRIGADE DETACHMENT')
+    }
+    expect(replace[0]!.replacementText).toMatch(/^BONK BOSS model only/)
+    expect(replace[0]!.replacementText).toMatch(/BONK Faction keyword\.$/)
+    expect(replace[1]!.replacementText).toMatch(/^Select one friendly NOISE unit/)
+    // Final entry has no closing quote in the source (common OCR artifact) —
+    // the replacement is still extracted.
+    expect(replace[2]!.replacementText).toMatch(/^WHEN : Any phase/)
+    expect(replace[2]!.replacementText).toMatch(/once per battle round\.$/)
+  })
 })

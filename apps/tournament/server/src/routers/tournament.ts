@@ -338,6 +338,8 @@ async function exportToMeta(
     id: string
     name: string
     eventDate: number
+    /** Null for a one-day event. Supplies the duration classifyMetaEvent needs. */
+    endDate?: number | null
     format: string
     location: string | null
     totalRounds: number
@@ -483,6 +485,10 @@ async function exportToMeta(
     sourceId: tournament.id,
     name: tournament.name,
     date: tournament.eventDate,
+    // Both ends, so classifyMetaEvent can compute a duration. A null endDate
+    // means a one-day event — duration 0, which is kept, same as before.
+    startDate: tournament.eventDate,
+    endDate: tournament.endDate ?? tournament.eventDate,
     location: tournament.location ?? null,
     format: tournament.format,
     rounds: tournament.totalRounds,

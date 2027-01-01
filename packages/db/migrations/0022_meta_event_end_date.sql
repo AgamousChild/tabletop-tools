@@ -1,0 +1,25 @@
+-- 0022_meta_event_end_date.sql
+--
+-- 0021 added start_date on the assumption, taken from scrape.ts:253
+-- (`date: new Date(event.endDate).getTime()`), that meta_events.date already
+-- held dates.end. The stored rows say otherwise. Measured against the BCP
+-- payload for four events:
+--
+--   Leodis Competitive League   BCP start 2025-12-01T10:00Z
+--                               BCP end   2026-05-31T18:00Z
+--                               stored date 2025-12-01T05:00Z   <- start, not end
+--   LVO 2025 40k Champs         BCP start 2025-01-16T18:00Z
+--                               BCP end   2025-01-20T02:45Z
+--                               stored date 2025-01-16T05:00Z   <- start, not end
+--
+-- `date` tracks the START at local midnight for every event checked, so
+-- (date - start_date) is ~0 or slightly negative and duration cannot be
+-- derived from the columns we had.
+--
+-- Store the end explicitly instead of redefining `date`: every frame, rollup
+-- and cube row is keyed off `date` as it stands, and moving it would silently
+-- re-bucket the entire meta. Duration is (end_date - start_date), both written
+-- from the same fetched payload, so the interval is internally consistent
+-- regardless of what `date` means.
+
+ALTER TABLE meta_events ADD COLUMN end_date INTEGER;

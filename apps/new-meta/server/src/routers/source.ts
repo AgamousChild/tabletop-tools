@@ -19,13 +19,14 @@ export const sourceRouter = router({
             SELECT me.id, me.name, me.date, me.format, me.location, me.player_count, me.rounds,
                    df.name AS winner_faction
             FROM meta_events me LEFT JOIN dim_faction df ON me.win_faction_id = df.id
-            WHERE me.format = ${input.format}
+            WHERE me.format = ${input.format} AND me.is_excluded = 0
             ORDER BY me.date DESC LIMIT ${input.limit ?? 50}
           `)
         : await ctx.db.all(sql`
             SELECT me.id, me.name, me.date, me.format, me.location, me.player_count, me.rounds,
                    df.name AS winner_faction
             FROM meta_events me LEFT JOIN dim_faction df ON me.win_faction_id = df.id
+            WHERE me.is_excluded = 0
             ORDER BY me.date DESC LIMIT ${input?.limit ?? 50}
           `)
 

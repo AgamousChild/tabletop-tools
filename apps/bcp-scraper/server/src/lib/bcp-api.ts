@@ -11,9 +11,23 @@ export interface BcpEvent {
   country?: string
   latitude?: number
   longitude?: number
-  rounds: number
-  playerCount: number
+  rounds: number | null
+  playerCount: number | null
   isTeamEvent: boolean
+  isOnline: boolean | null
+  gwoEvent: boolean | null
+  pairingStyle: string | null
+  currentRound: number | null
+  statusStarted: boolean | null
+  statusEnded: boolean | null
+  playersCheckedIn: number | null
+  playersActive: number | null
+  playersDropped: number | null
+  externalUrl: string | null
+  scorecardId: string | null
+  ownerName: string | null
+  sourceCreatedAt: number | null
+  sourceUpdatedAt: number | null
 }
 
 export interface BcpPairing {
@@ -25,6 +39,11 @@ export interface BcpPairing {
   player2Game: { result: number; points: number } | null
 }
 
+// What BCP actually sends, verified 2026-08-06 by dumping every top-level key
+// off /v2/events/{id} for all 403 scraped events. This interface used to
+// describe only the handful of fields we chose to read, which is how
+// dates.start — and with it event duration — was discarded without anyone
+// noticing. Fields present on every event unless marked optional.
 interface BcpEventRaw {
   id: string
   name: string
@@ -35,9 +54,28 @@ interface BcpEventRaw {
     country?: string
     point?: { latitude: number; longitude: number }
   }
-  status: { numberOfRounds: number; started: boolean; ended: boolean }
-  playerCounts: { total: number }
-  format: { teamEvent: boolean }
+  // Optional, and they really are absent: 6 of 403 events carry no
+  // playerCounts at all (LVO XII among them). Typing them as required made
+  // mapEvent throw on those, which is only survivable because the scrape path
+  // reaches events via searchEvents rather than getEvent.
+  status?: { numberOfRounds?: number; started?: boolean; ended?: boolean; currentRound?: number }
+  playerCounts?: { total?: number; checkedIn?: number; active?: number; dropped?: number }
+  format?: { teamEvent?: boolean; pairingStyle?: string }
+  isOnlineEvent?: boolean
+  /** Games Workshop official event. Present on 71 of 403; absent otherwise. */
+  gwoEvent?: boolean
+  externalUrl?: string
+  scorecardId?: string
+  owner?: { id?: string; firstName?: string; lastName?: string }
+  created_at?: string
+  updated_at?: string
+}
+
+/** Epoch ms, or null when the source field is missing or unparseable. */
+function toEpoch(v: string | undefined): number | null {
+  if (!v) return null
+  const t = new Date(v).getTime()
+  return Number.isFinite(t) ? t : null
 }
 
 interface BcpPairingRaw {
@@ -68,9 +106,27 @@ function mapEvent(raw: BcpEventRaw): BcpEvent {
     country: raw.location?.country,
     latitude: raw.location?.point?.latitude,
     longitude: raw.location?.point?.longitude,
-    rounds: raw.status.numberOfRounds,
-    playerCount: raw.playerCounts.total,
-    isTeamEvent: raw.format.teamEvent,
+    // Null, not 0: a missing count must fall through to players.length at
+    // ingest rather than overwrite a real roster size with zero.
+    rounds: raw.status?.numberOfRounds ?? null,
+    playerCount: raw.playerCounts?.total ?? null,
+    isTeamEvent: raw.format?.teamEvent ?? false,
+    isOnline: raw.isOnlineEvent ?? null,
+    gwoEvent: raw.gwoEvent ?? null,
+    pairingStyle: raw.format?.pairingStyle ?? null,
+    currentRound: raw.status?.currentRound ?? null,
+    statusStarted: raw.status?.started ?? null,
+    statusEnded: raw.status?.ended ?? null,
+    playersCheckedIn: raw.playerCounts?.checkedIn ?? null,
+    playersActive: raw.playerCounts?.active ?? null,
+    playersDropped: raw.playerCounts?.dropped ?? null,
+    externalUrl: raw.externalUrl || null,
+    scorecardId: raw.scorecardId ?? null,
+    ownerName: raw.owner
+      ? `${raw.owner.firstName ?? ''} ${raw.owner.lastName ?? ''}`.trim() || null
+      : null,
+    sourceCreatedAt: toEpoch(raw.created_at),
+    sourceUpdatedAt: toEpoch(raw.updated_at),
   }
 }
 
