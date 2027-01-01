@@ -373,6 +373,52 @@ describe('buildMfmUnitIdMapping', () => {
     expect(map.get(mfmUnitMapKey('tyranids', 'Hormagaunts'))).toBe('ty-horm')
   })
 
+  it('maps a lone "X With <wargear>" row to datasheet X when the split left X unpriced', () => {
+    // MFM v1.7 split "Eradicator Squad" into two wargear-priced rows. The
+    // catalog has a datasheet for the heavy-bolter build and the plain squad.
+    const mfmFactions = [
+      {
+        slug: 'space-marines',
+        units: [
+          { name: 'Eradicator Squad With Heavy Bolters' },
+          { name: 'Eradicator Squad With Melta Rifles' },
+        ],
+      },
+    ]
+    const bsdataUnits = [
+      { id: 'erad', name: 'Eradicator Squad', factionSlug: 'space-marines' },
+      { id: 'erad-hb', name: 'Eradicator Squad With Heavy Bolters', factionSlug: 'space-marines' },
+    ]
+    const { map, matched, unmatched } = buildMfmUnitIdMapping(mfmFactions, bsdataUnits)
+    expect(map.get(mfmUnitMapKey('space-marines', 'Eradicator Squad With Heavy Bolters'))).toBe(
+      'erad-hb',
+    )
+    expect(map.get(mfmUnitMapKey('space-marines', 'Eradicator Squad With Melta Rifles'))).toBe(
+      'erad',
+    )
+    expect(matched).toBe(2)
+    expect(unmatched).toBe(0)
+  })
+
+  it('does not guess when two unmatched wargear rows compete for datasheet X', () => {
+    const mfmFactions = [
+      { slug: 'f', units: [{ name: 'Guard With Spears' }, { name: 'Guard With Axes' }] },
+    ]
+    const bsdataUnits = [{ id: 'g', name: 'Guard', factionSlug: 'f' }]
+    const { map, unmatched } = buildMfmUnitIdMapping(mfmFactions, bsdataUnits)
+    expect(map.size).toBe(0)
+    expect(unmatched).toBe(2)
+  })
+
+  it('leaves datasheet X alone when MFM still prices X directly', () => {
+    const mfmFactions = [{ slug: 'f', units: [{ name: 'Guard' }, { name: 'Guard With Axes' }] }]
+    const bsdataUnits = [{ id: 'g', name: 'Guard', factionSlug: 'f' }]
+    const { map, unmatched } = buildMfmUnitIdMapping(mfmFactions, bsdataUnits)
+    expect(map.get(mfmUnitMapKey('f', 'Guard'))).toBe('g')
+    expect(map.has(mfmUnitMapKey('f', 'Guard With Axes'))).toBe(false)
+    expect(unmatched).toBe(1)
+  })
+
   it('counts unmatched MFM units instead of throwing', () => {
     const mfmFactions = [{ slug: 'space-marines', units: [{ name: 'Brand New Unit' }] }]
     const bsdataUnits: Array<{ id: string; name: string; factionSlug: string }> = []
